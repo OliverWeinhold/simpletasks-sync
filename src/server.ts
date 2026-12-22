@@ -198,7 +198,7 @@ export function createSyncServer(config: Config, store: Store, now: () => number
       const since = Number(url.searchParams.get("since") ?? 0);
       const limit = Math.min(500, Math.max(1, Number(url.searchParams.get("limit") ?? 200) || 200));
       if (!Number.isInteger(since) || since < 0) throw new HttpError(400, "badRequest");
-      const snapshotSeq = store.getSnapshot(vault.id)?.upToSeq ?? 0;
+      const snapshotSeq = store.getSnapshotSeq(vault.id);
       if (since < snapshotSeq) throw new HttpError(410, "gone", { snapshotSeq });
       // one extra row tells whether there is more
       const rows = store.listOps(vault.id, since, limit + 1);

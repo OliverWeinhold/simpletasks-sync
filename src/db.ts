@@ -37,6 +37,7 @@ export function openStore(path: string) {
     setCounters: db.prepare("UPDATE vaults SET next_seq = ?, bytes = ? WHERE id = ?"),
     listOps: db.prepare("SELECT seq, op_id, blob FROM ops WHERE vault_id = ? AND seq > ? ORDER BY seq LIMIT ?"),
     getSnapshot: db.prepare("SELECT up_to_seq, blob FROM snapshots WHERE vault_id = ?"),
+    getSnapshotSeq: db.prepare("SELECT up_to_seq FROM snapshots WHERE vault_id = ?"),
     putSnapshot: db.prepare("INSERT OR REPLACE INTO snapshots (vault_id, up_to_seq, blob) VALUES (?, ?, ?)"),
     dropOldOps: db.prepare("DELETE FROM ops WHERE vault_id = ? AND seq <= ?"),
     opBytes: db.prepare("SELECT COALESCE(SUM(LENGTH(blob)), 0) AS n FROM ops WHERE vault_id = ?"),
@@ -60,6 +61,11 @@ export function openStore(path: string) {
   function snapshotOf(vaultId: string): { upToSeq: number; blob: string } | null {
     const row = q.getSnapshot.get(vaultId) as { up_to_seq: number; blob: string } | undefined;
     return row ? { upToSeq: row.up_to_seq, blob: row.blob } : null;
+  }
+
+  function snapshotSeqOf(vaultId: string): number {
+    const row = q.getSnapshotSeq.get(vaultId) as { up_to_seq: number } | undefined;
+    return row?.up_to_seq ?? 0;
   }
 
   // throws when growing a vault would push the whole database over the limit
@@ -133,13 +139,15 @@ export function openStore(path: string) {
 
     getSnapshot: snapshotOf,
 
+    // 0 if there is no snapshot
+    getSnapshotSeq: snapshotSeqOf,
+
     putSnapshot(vaultId: string, upToSeq: number, blob: string, limits: Limits) {
       return transaction(() => {
         const vault = vaultOf(vaultId);
         if (!vault) throw new VaultGoneError();
         if (upToSeq > vault.nextSeq - 1) throw new BadSnapshotError("badRequest");
-        const current = snapshotOf(vault.id);
-        if (current && upToSeq < current.upToSeq) throw new BadSnapshotError("olderSnapshot");
+        if (upToSeq < snapshotSeqOf(vault.id)) throw new BadSnapshotError("olderSnapshot");
         q.putSnapshot.run(vault.id, upToSeq, blob);
         q.dropOldOps.run(vault.id, upToSeq);
         const bytes = Number((q.opBytes.get(vault.id) as { n: number }).n) + blob.length;
